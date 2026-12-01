@@ -82,98 +82,34 @@ async function parseCSV(url) {
   }
 }
 
-// API Key 확인
+// AI 연결 확인 (서버 함수 /.netlify/functions/ai 가 키를 보관하고 대신 확인한다)
+const AI_ENDPOINT = '/.netlify/functions/ai'
+
 async function checkAPIKey() {
-  const apiKey = import.meta.env.VITE_OPENAI_API_KEY
-  
-  if (!apiKey) {
-    appState.apiKeyStatus = 'disconnected'
-    return false
-  }
-  
   try {
-    const response = await fetch('https://api.openai.com/v1/models', {
-      headers: {
-        'Authorization': `Bearer ${apiKey}`
-      }
-    })
-    
-    if (response.ok) {
-      appState.apiKeyStatus = 'connected'
-      return true
-    } else {
-      appState.apiKeyStatus = 'disconnected'
-      return false
-    }
+    const response = await fetch(AI_ENDPOINT)
+    const data = await response.json().catch(() => ({}))
+    appState.apiKeyStatus = response.ok && data.ok ? 'connected' : 'disconnected'
+    return appState.apiKeyStatus === 'connected'
   } catch (error) {
     appState.apiKeyStatus = 'disconnected'
     return false
   }
 }
 
-// OpenAI API 호출
-async function callOpenAI(prompt, systemPrompt = '') {
-  const apiKey = import.meta.env.VITE_OPENAI_API_KEY
-  
-  console.log('🔑 API Key 확인:', apiKey ? '설정됨' : '없음')
-  
-  if (!apiKey) {
-    console.error('❌ API Key가 설정되지 않았습니다.')
-    throw new Error('API Key가 설정되지 않았습니다.')
+// AI 호출: 브라우저는 작업 이름과 학생 입력만 보내고, 프롬프트와 API 키는 서버 함수에만 있다.
+// task: 'combine'(AI 정책보좌관 문장 다듬기) | 'feedback'(AI 정책보좌관 검토 보고) | 'speech'(AI 연설비서관 연설문 초안)
+async function callAI(task, data) {
+  const response = await fetch(AI_ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task, data })
+  })
+  const result = await response.json().catch(() => ({}))
+  if (!response.ok || !result.text) {
+    throw new Error(result.error || `AI 호출 실패 (${response.status})`)
   }
-  
-  try {
-    console.log('📤 OpenAI API 요청 전송 중...')
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
-        messages: [
-          ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
-          { role: 'user', content: prompt }
-        ],
-        temperature: 0.7,
-        max_tokens: 1000
-      })
-    })
-    
-    console.log('📥 OpenAI API 응답 상태:', response.status, response.statusText)
-    
-    if (!response.ok) {
-      const error = await response.json()
-      console.error('❌ OpenAI API 오류 응답:', error)
-      throw new Error(error.error?.message || `API 호출 실패 (${response.status})`)
-    }
-    
-    const data = await response.json()
-    console.log('✅ OpenAI API 응답 데이터 수신:', {
-      hasChoices: !!data.choices,
-      choicesLength: data.choices?.length,
-      hasMessage: !!data.choices?.[0]?.message,
-      hasContent: !!data.choices?.[0]?.message?.content
-    })
-    
-    const content = data.choices?.[0]?.message?.content
-    if (!content || content.trim().length === 0) {
-      console.error('❌ AI 응답이 비어있습니다. 전체 응답:', data)
-      throw new Error('AI 응답이 비어있습니다.')
-    }
-    
-    console.log('✅ AI 응답 내용 길이:', content.length)
-    return content
-  } catch (error) {
-    console.error('❌ OpenAI API 호출 오류:', error)
-    console.error('오류 상세:', {
-      message: error.message,
-      stack: error.stack,
-      name: error.name
-    })
-    throw error
-  }
+  return result.text
 }
 
 // 메인 렌더링 함수
@@ -301,6 +237,12 @@ function renderStage0() {
           지난 시간에 고른 주차문제를 해결하는 방안을 제시하고,<br>
           투표를 통해 제일 좋은 해결방안을 골라봅시다.
         </p>
+        <div class="question-card" style="max-width: 600px; margin: 0 auto 30px; text-align: left; line-height: 1.8;">
+          <h3 style="color: var(--winter-blue-700); margin-bottom: 10px;">🧑‍💼 우리 캠프의 AI 참모진</h3>
+          <p><b>AI 정책보좌관</b>: 후보님들이 쓴 공약 문장을 다듬고, 잘한 점과 더 생각해 볼 점을 검토해 드려요. (4단계)</p>
+          <p><b>AI 연설비서관</b>: 투표로 뽑힌 1등 공약을 연설문 초안으로 정리해 드려요. (6단계)</p>
+          <p style="margin-top: 10px; color: var(--winter-blue-600);">💡 문제를 찾고 원인을 생각하는 일(1~3단계)은 후보님들이 직접 해요. 보좌관은 돕기만 하고, 결정은 언제나 후보님이 합니다!</p>
+        </div>
         
         <div class="question-card" style="margin-bottom: 30px; max-width: 600px; margin-left: auto; margin-right: auto;">
           <h3 style="color: var(--winter-blue-700); margin-bottom: 20px;">모둠 선택</h3>
@@ -582,7 +524,7 @@ function renderStage4() {
         </div>
       </div>
       
-      <button class="btn" id="combine-btn" disabled>문장 연결하기</button>
+      <button class="btn" id="combine-btn" disabled>문장 연결하기 (AI 정책보좌관)</button>
       
       <div id="combined-proposal" class="${teamProposal.combinedText ? '' : 'hidden'}" style="margin-top: 30px;">
         <div class="speech-container">
@@ -591,11 +533,11 @@ function renderStage4() {
         </div>
         
         ${teamProposal.combinedText ? `
-          <button class="btn ${teamProposal.aiFeedback ? 'hidden' : ''}" id="get-feedback-btn" style="margin-top: 20px; ${teamProposal.aiFeedback ? 'display: none;' : 'display: block;'}">AI 피드백 받기</button>
+          <button class="btn ${teamProposal.aiFeedback ? 'hidden' : ''}" id="get-feedback-btn" style="margin-top: 20px; ${teamProposal.aiFeedback ? 'display: none;' : 'display: block;'}">AI 정책보좌관에게 검토 받기</button>
           <div id="ai-feedback-container" class="${teamProposal.aiFeedback ? 'question-card' : 'hidden'}" style="margin-top: 20px;">
           ${teamProposal.aiFeedback ? `
               <div class="ai-feedback">
-                <h3>🤖 AI 선생님의 피드백</h3>
+                <h3>🧑‍💼 AI 정책보좌관의 검토 보고</h3>
                 <div class="ai-feedback-content">${teamProposal.aiFeedback.replace(/\n/g, '<br>')}</div>
               </div>
             ` : ''}
@@ -1165,7 +1107,7 @@ function updateTeamProposalUI(teamProposal) {
       if (!getFeedbackBtn) {
         // 버튼이 없으면 생성
         const buttonContainer = document.createElement('div')
-        buttonContainer.innerHTML = `<button class="btn" id="get-feedback-btn" style="margin-top: 20px;">AI 피드백 받기</button>`
+        buttonContainer.innerHTML = `<button class="btn" id="get-feedback-btn" style="margin-top: 20px;">AI 정책보좌관에게 검토 받기</button>`
         const combinedProposalContainer = document.getElementById('combined-proposal')
         if (combinedProposalContainer) {
           // speech-container 다음에 버튼 삽입
@@ -1213,7 +1155,7 @@ function updateTeamProposalUI(teamProposal) {
     if (feedbackContainer) {
       feedbackContainer.innerHTML = `
         <div class="ai-feedback">
-          <h3>🤖 AI 선생님의 피드백</h3>
+          <h3>🧑‍💼 AI 정책보좌관의 검토 보고</h3>
           <div class="ai-feedback-content">${teamProposal.aiFeedback.replace(/\n/g, '<br>')}</div>
         </div>
       `
@@ -1632,7 +1574,7 @@ async function renderStage6() {
         <div class="speech-content" id="speech-content">
           <div class="loading">
             <div class="spinner"></div>
-            <p style="margin-top: 20px;">연설문을 작성하고 있습니다...</p>
+            <p style="margin-top: 20px;">AI 연설비서관이 연설문 초안을 쓰고 있습니다...</p>
           </div>
         </div>
       </div>
@@ -1671,7 +1613,7 @@ function setupSpeechRealtimeSync() {
           if (speechContent.textContent.trim().length > 0 && !speechContent.querySelector('.loading')) {
             return
           }
-          speechContent.innerHTML = `<div class="speech-content">${speechData.content.replace(/\n/g, '<br>')}</div>`
+          speechContent.innerHTML = `<div class="speech-content">${speechData.content.replace(/\n/g, '<br>')}</div><p class="speech-note" style="margin-top: 15px; font-size: 0.9em; color: var(--winter-blue-600);">✍️ AI 연설비서관이 쓴 초안입니다. 후보님의 말로 고쳐서 읽어 보세요.</p>`
           document.getElementById('next-stage-btn')?.classList.remove('hidden')
         }
       }
@@ -3806,23 +3748,8 @@ async function combineTeamProposal() {
   
   if (!problem || !solution || !reason) return
   
-  const prompt = `
-다음 정보를 자연스럽게 연결해서 초등학생 4학년이 쓴 것처럼 공약문을 작성해주세요:
-
-문제 상황: ${problem}
-해결방안: ${solution}
-이유: ${reason}
-
-형식:
-"우리 동네에서는 [문제 상황] 문제가 있습니다.
-저는 이 문제를 해결하기 위해 [해결방안]을/를 제안합니다.
-왜냐하면 [이유] 때문입니다."
-
-문장을 자연스럽게 연결하고 다듬어주세요. 초등학생 4학년 수준의 쉬운 말로 작성해주세요.
-  `
-  
   try {
-    const combinedText = await callOpenAI(prompt, '당신은 초등학교 4학년 학생의 글을 도와주는 친절한 선생님입니다.')
+    const combinedText = await callAI('combine', { problem, solution, reason })
     
     // 모둠 제안에 저장
     if (!appState.teamProposal) {
@@ -3873,7 +3800,7 @@ async function combineTeamProposal() {
         const speechContainer = combinedProposalContainer.querySelector('.speech-container')
         const buttonDiv = document.createElement('div')
         buttonDiv.style.marginTop = '20px'
-        buttonDiv.innerHTML = `<button class="btn" id="get-feedback-btn">AI 피드백 받기</button>`
+        buttonDiv.innerHTML = `<button class="btn" id="get-feedback-btn">AI 정책보좌관에게 검토 받기</button>`
         
         if (speechContainer) {
           // speech-container 다음에 삽입
@@ -3919,7 +3846,7 @@ async function combineTeamProposal() {
           if (combinedProposalContainer) {
             const buttonDiv = document.createElement('div')
             buttonDiv.style.marginTop = '20px'
-            buttonDiv.innerHTML = `<button class="btn" id="get-feedback-btn">AI 피드백 받기</button>`
+            buttonDiv.innerHTML = `<button class="btn" id="get-feedback-btn">AI 정책보좌관에게 검토 받기</button>`
             combinedProposalContainer.appendChild(buttonDiv)
             const newBtn = document.getElementById('get-feedback-btn')
             if (newBtn) {
@@ -4049,37 +3976,13 @@ async function getAIFeedback() {
     }
   }
   
-  const systemPrompt = `당신은 초등학교 4학년 학생들에게 사회 교과서 내용을 바탕으로 해결방안에 대해 피드백을 주는 친절한 선생님입니다. 
-항상 격려하고, 구체적이고 이해하기 쉬운 말로 설명합니다.`
-
   // combinedText가 있으면 그것을 사용, 없으면 problem/solution/reason 조합 사용
   const proposalText = teamProposal.combinedText || 
     `문제 상황: ${teamProposal.problem}\n해결방안: ${teamProposal.solution}\n이유: ${teamProposal.reason}`
 
-  const prompt = `
-초등학교 4학년 학생들이 모둠으로 작성한 해결방안에 대해 피드백을 주세요.
-
-[학생들의 제안]
-${proposalText}
-
-[교과서에서 배운 주요 해결방안 예시]
-1. 주차 공간을 효율적으로 활용하기 (예: 시간대별 주차장 개방)
-2. 불법 주차 단속을 강화하기 (예: 감시 카메라 증가)
-3. 주민들의 인식 개선 캠페인 실시
-4. 주차 공간을 늘리기 (하지만 공간 확보가 어려울 수 있음)
-
-[평가 기준]
-- 내용상 충족했는지: 문제 상황, 해결방안, 이유가 모두 명확한가?
-- 조건상 충족했는지: 초등학생 4학년 수준에서 실천 가능한가?
-
-초등학생 4학년 수준으로 쉽고 친절하게 피드백을 작성해주세요. 
-격려하는 말과 함께, 잘한 점과 더 생각해볼 점을 구체적으로 알려주세요.
-  `
   
   try {
-    console.log('🚀 OpenAI API 호출 시작...')
-    const feedback = await callOpenAI(prompt, systemPrompt)
-    console.log('✅ OpenAI API 응답 받음, 길이:', feedback?.length)
+    const feedback = await callAI('feedback', { proposalText })
     
     // 피드백이 비어있으면 에러 처리
     if (!feedback || feedback.trim().length === 0) {
@@ -4091,7 +3994,7 @@ ${proposalText}
     // feedbackContainer는 이미 확인했으므로 항상 존재함
       feedbackContainer.innerHTML = `
         <div class="ai-feedback">
-          <h3>🤖 AI 선생님의 피드백</h3>
+          <h3>🧑‍💼 AI 정책보좌관의 검토 보고</h3>
           <div class="ai-feedback-content">${feedback.replace(/\n/g, '<br>')}</div>
         </div>
       `
@@ -4334,7 +4237,7 @@ async function generateSpeech() {
       if (snapshot.exists()) {
         const savedSpeech = snapshot.val()
         if (savedSpeech && savedSpeech.content) {
-          speechContent.innerHTML = `<div class="speech-content">${savedSpeech.content.replace(/\n/g, '<br>')}</div>`
+          speechContent.innerHTML = `<div class="speech-content">${savedSpeech.content.replace(/\n/g, '<br>')}</div><p class="speech-note" style="margin-top: 15px; font-size: 0.9em; color: var(--winter-blue-600);">✍️ AI 연설비서관이 쓴 초안입니다. 후보님의 말로 고쳐서 읽어 보세요.</p>`
           document.getElementById('next-stage-btn')?.classList.remove('hidden')
           return
         }
@@ -4393,27 +4296,13 @@ async function generateSpeech() {
     return
   }
   
-  const prompt = `
-동작구청장 후보 캠프에서 1등을 한 해결방안을 바탕으로 연설문을 작성해주세요.
-
-[1등 해결방안]
-제안자: ${winner.proposal.name}
-문제 상황: ${winner.proposal.problem || '학교 앞 학부모들이 불법 주정차하면서 민원이 발생하고 또 도로가 혼잡해지고, 사고 위험이 높아지는 문제'}
-해결방안: ${winner.proposal.solution}
-이유: ${winner.proposal.reason}
-
-[연설문에 포함할 내용]
-1. 문제 상황 설명
-2. 제안하는 내용
-3. 제안하는 이유
-
-초등학교 학생들이 듣기에 적합한 연설문을 작성해주세요. 
-격려하고 희망적인 톤으로, 그리고 구체적이고 이해하기 쉽게 작성해주세요.
-연설문 형식으로 작성해주세요 (인사말, 본문, 결말 포함).
-  `
-  
   try {
-    const speech = await callOpenAI(prompt, '당신은 초등학생들을 대상으로 한 연설문을 작성하는 전문가입니다.')
+    const speech = await callAI('speech', {
+      name: winner.proposal.name,
+      problem: winner.proposal.problem,
+      solution: winner.proposal.solution,
+      reason: winner.proposal.reason
+    })
     
     // Firebase에 연설문 저장 (모든 모둠이 공유)
     if (db) {
@@ -4430,7 +4319,7 @@ async function generateSpeech() {
   }
 }
 
-    speechContent.innerHTML = `<div class="speech-content">${speech.replace(/\n/g, '<br>')}</div>`
+    speechContent.innerHTML = `<div class="speech-content">${speech.replace(/\n/g, '<br>')}</div><p class="speech-note" style="margin-top: 15px; font-size: 0.9em; color: var(--winter-blue-600);">✍️ AI 연설비서관이 쓴 초안입니다. 후보님의 말로 고쳐서 읽어 보세요.</p>`
     document.getElementById('next-stage-btn')?.classList.remove('hidden')
   } catch (error) {
     speechContent.innerHTML = `<p style="color: red;">연설문 생성 중 오류가 발생했습니다: ${error.message}</p>`
