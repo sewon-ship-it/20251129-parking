@@ -1,9 +1,10 @@
-// Netlify Function: OpenAI 호출을 서버에서만 수행한다.
-// - API 키는 Netlify 환경변수 OPENAI_API_KEY 에만 저장한다 (VITE_ 접두사 금지: 브라우저 코드에 포함되기 때문).
+// Netlify Function: Claude API 호출을 서버에서만 수행한다.
+// - API 키는 Netlify 환경변수 ANTHROPIC_API_KEY 에만 저장한다 (VITE_ 접두사 금지: 브라우저 코드에 포함되기 때문).
 // - 프롬프트는 이 파일에만 두고, 브라우저는 작업 이름(task)과 학생 입력만 보낸다.
 //   그래서 이 주소를 알아내더라도 정해진 세 가지 작업 외의 용도로는 쓸 수 없다.
+import Anthropic from '@anthropic-ai/sdk'
 
-const MODEL = 'gpt-4o-mini'
+const MODEL = 'claude-opus-5-5'
 const MAX_FIELD = 500
 
 // ── AI 페르소나 ─────────────────────────────────────────────
@@ -24,7 +25,6 @@ const SPEECHWRITER = `당신은 '꼬마 구청장 캠프'의 'AI 연설비서관
 const TASKS = {
   combine: {
     system: POLICY_AIDE,
-    temperature: 0.4,
     build: ({ problem, solution, reason }) => `
 후보님들이 쓴 세 문장을 하나의 공약문으로 자연스럽게 이어 주세요.
 
@@ -46,7 +46,6 @@ const TASKS = {
 
   feedback: {
     system: POLICY_AIDE,
-    temperature: 0.6,
     build: ({ proposalText }) => `
 후보님들이 모둠에서 쓴 공약을 검토하고, 보좌관으로서 짧은 검토 보고를 올려 주세요.
 
@@ -78,7 +77,6 @@ ${proposalText}
 
   speech: {
     system: SPEECHWRITER,
-    temperature: 0.7,
     build: ({ name, problem, solution, reason }) => `
 동작구청장 후보 캠프에서 투표로 1등을 한 공약을 바탕으로 연설문 초안을 써 주세요.
 
@@ -110,17 +108,18 @@ const json = (status, body) =>
 const clean = (v, max = MAX_FIELD) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 
 export default async (req) => {
-  const apiKey = process.env.OPENAI_API_KEY
-  if (!apiKey) return json(500, { error: 'AI 연결 설정이 되어 있지 않습니다. (OPENAI_API_KEY 없음)' })
+  if (!process.env.ANTHROPIC_API_KEY) {
+    return json(500, { error: 'AI 연결 설정이 되어 있지 않습니다. (ANTHROPIC_API_KEY 없음)' })
+  }
+  const client = new Anthropic() // ANTHROPIC_API_KEY 환경변수를 자동으로 읽는다
 
-  // GET: 연결 상태 확인 (키 자체는 절대 내보내지 않는다)
+  // GET: 연결 상태 확인 (토큰을 쓰지 않는 모델 정보 조회. 키 자체는 절대 내보내지 않는다)
   if (req.method === 'GET') {
     try {
-      const r = await fetch('https://api.openai.com/v1/models', {
-        headers: { Authorization: `Bearer ${apiKey}` }
-      })
-      return json(200, { ok: r.ok })
-    } catch {
+      await client.models.retrieve(MODEL)
+      return json(200, { ok: true })
+    } catch (e) {
+      console.error('Claude health check failed', e?.status, e?.message)
       return json(200, { ok: false })
     }
   }
@@ -143,29 +142,37 @@ export default async (req) => {
   if (missing.length) return json(400, { error: `입력이 비어 있습니다: ${missing.join(', ')}` })
 
   try {
-    const r = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model: MODEL,
-        messages: [
-          { role: 'system', content: task.system },
-          { role: 'user', content: task.build(input) }
-        ],
-        temperature: task.temperature,
-        max_tokens: 900
-      })
+    const response = await client.beta.messages.create({
+      model: MODEL,
+      max_tokens: 16000,
+      output_config: { effort: 'low' }, // 짧은 글 다듬기·검토라 빠른 응답 우선
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default', // 안전 분류기가 거절하면 서버가 다른 모델로 다시 시도
+      system: task.system,
+      messages: [{ role: 'user', content: task.build(input) }]
     })
-    const data = await r.json().catch(() => ({}))
-    if (!r.ok) {
-      console.error('OpenAI error', r.status, data?.error?.message)
-      return json(502, { error: `AI 응답 오류 (${r.status})` })
+
+    if (response.stop_reason === 'refusal') {
+      return json(422, { error: 'AI가 이 요청에는 답하지 않았습니다. 문장을 바꿔 다시 시도해 주세요.' })
     }
-    const text = data.choices?.[0]?.message?.content?.trim()
+    const text = response.content
+      .filter((b) => b.type === 'text')
+      .map((b) => b.text)
+      .join('')
+      .trim()
     if (!text) return json(502, { error: 'AI 응답이 비어 있습니다.' })
     return json(200, { text })
   } catch (e) {
-    console.error('OpenAI fetch failed', e)
-    return json(502, { error: 'AI 서버에 연결하지 못했습니다.' })
+    if (e instanceof Anthropic.AuthenticationError) {
+      console.error('Claude auth error', e.status)
+      return json(502, { error: 'AI 키 인증에 실패했습니다. 선생님께 알려 주세요.' })
+    } else if (e instanceof Anthropic.RateLimitError) {
+      return json(429, { error: 'AI 요청이 잠시 많습니다. 조금 뒤 다시 눌러 주세요.' })
+    } else if (e instanceof Anthropic.APIError) {
+      console.error('Claude API error', e.status, e.message)
+      return json(502, { error: `AI 응답 오류 (${e.status ?? '연결'})` })
+    }
+    console.error('Unexpected error', e)
+    return json(500, { error: 'AI 호출 중 오류가 발생했습니다.' })
   }
 }

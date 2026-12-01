@@ -28,22 +28,22 @@ AI는 역할(페르소나)을 나누어 정해진 단계에서만 개입합니�
 - **AI 정책보좌관** (4단계): 후보(학생)들이 쓴 세 문장을 공약문으로 다듬고, 잘한 점·더 생각해 볼 점을 검토 보고로 제시. 결정은 후보가 함.
 - **AI 연설비서관** (6단계): 투표 1등 공약을 후보가 읽을 연설문 초안으로 정리.
 
-프롬프트는 `netlify/functions/ai.mjs`에 있습니다 (OpenAI `gpt-4o-mini`).
+프롬프트는 `netlify/functions/ai.mjs`에 있습니다 (Claude API, `claude-opus-5-5`).
 
 ## 설치 및 실행
 
 ### 1. 환경변수 설정
 
-**OpenAI API 키는 `VITE_` 접두사 없이 `OPENAI_API_KEY`로만 설정합니다.**
+**Claude API 키는 `VITE_` 접두사 없이 `ANTHROPIC_API_KEY`로만 설정합니다.**
 `VITE_`로 시작하는 값은 빌드할 때 브라우저 코드에 그대로 들어가 누구나 볼 수 있습니다.
-OpenAI 호출은 서버 함수(`netlify/functions/ai.mjs`)에서만 하며, 키는 Netlify 대시보드
-Site configuration → Environment variables 에 `OPENAI_API_KEY`로 등록합니다.
+Claude 호출은 서버 함수(`netlify/functions/ai.mjs`)에서만 하며, 키는 Netlify 대시보드
+Site configuration → Environment variables 에 `ANTHROPIC_API_KEY`로 등록합니다.
 
 프로젝트 루트에 `.env` 파일을 생성하고 다음 내용을 추가하세요 (로컬 개발용, 커밋 금지):
 
 ```env
-# OpenAI API Key (서버 함수 전용)
-OPENAI_API_KEY=your_openai_api_key_here
+# Claude API Key (서버 함수 전용)
+ANTHROPIC_API_KEY=your_claude_api_key_here
 
 # Firebase Configuration (웹 설정값은 공개되어도 되는 값이며, 보안은 Database 규칙으로 지킵니다)
 VITE_FIREBASE_API_KEY=your_firebase_api_key
