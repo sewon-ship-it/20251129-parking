@@ -150,7 +150,7 @@ Firebase Console에서 다음 규칙을 설정하세요:
 
 - **Vite**: 빌드 도구
 - **Chart.js**: 데이터 시각화 (CDN)
-- **OpenAI API**: AI 기능
+- **Claude API** (Anthropic): AI 참모진 기능 (Netlify Functions에서 호출)
 - **Firebase** (선택): 실시간 데이터 공유
 
 ## 배포
@@ -160,7 +160,7 @@ Firebase Console에서 다음 규칙을 설정하세요:
 1. GitHub 저장소에 코드 푸시
 2. Netlify에서 저장소 연결
 3. 환경변수 설정:
-   - `VITE_OPENAI_API_KEY`
+   - `ANTHROPIC_API_KEY` (VITE_ 접두사 없이, 서버 함수 전용)
    - `VITE_FIREBASE_API_KEY`
    - `VITE_FIREBASE_AUTH_DOMAIN`
    - `VITE_FIREBASE_DATABASE_URL`
